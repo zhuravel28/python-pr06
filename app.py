@@ -82,23 +82,28 @@ def analiz_vidhuku(text: str) -> MiyAnaliz | None:
     return None
 
 
-def pokazaty_analiz_vidhuku():
-    with st.form("analiz_vidhuku"):
-        text = st.text_area("Ваш відгук про фільм")
-        nadislano = st.form_submit_button("Розібрати")
-
-    if not nadislano:
-        return
-    if not text.strip():
-        st.info("Введіть текст відгуку.")
-        return
-
-    with st.spinner("Аналізуємо відгук…"):
-        result = analiz_vidhuku(text.strip())
+def analiz_vidhuku(text: str) -> MiyAnaliz | None:
+    try:
+        result = rozbir(klijent(), text, MiyAnaliz)
+    except Exception as exc:
+        print(
+            "PR07: запит не виконано",
+            type(exc).__name__,
+            getattr(exc, "code", ""),
+            getattr(exc, "status", ""),
+            flush=True,
+        )
+        return None
 
     if result is None:
-        st.warning("Не вдалося отримати підтверджений розбір. Спробуйте ще раз пізніше.")
-        return
+        print("PR07: немає відповіді за схемою", flush=True)
+        return None
+
+    if not result.pidstava.strip() or result.pidstava not in text:
+        print("PR07: цитата не збігається з відгуком", flush=True)
+        return None
+
+    return result
 
     st.metric("Тональність", result.tonalnist.value)
     st.write("Підстава")

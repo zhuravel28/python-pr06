@@ -1,10 +1,113 @@
 import sqlite3
 from contextlib import closing
 from datetime import date
+from enum import Enum
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
+from google import genai
+from pydantic import BaseModel, Field
+
+MODEL = "gemini-flash-lite-latest"
+
+
+class Tonalnist(str, Enum):
+    POZYTYVNYI = "позитивний"
+    NEITRALNYI = "нейтральний"
+    NEHATYVNYI = "негативний"
+
+
+class Audytoria(str, Enum):
+    VSIM = "усім"
+    POTSINOVUVACHAM = "поціновувачам"
+    NIKOMU = "нікому"
+    VAZHKO_SKAZATY = "важко сказати"
+
+
+class MiyAnaliz(BaseModel):
+    pidstava: str = Field(description="Дослівна цитата з відгуку, на якій ґрунтується висновок.")
+    tonalnist: Tonalnist
+    audytoria: Audytoria | None = Field(
+        description="Кому автор радить фільм. Якщо немає підстав для висновку, null."
+    )
+    temy: list[str] | None = Field(
+        min_length=2,
+        max_length=4,
+        description="Від 2 до 4 тем із відгуку. Якщо визначити дві теми неможливо, null."
+    )
+    mistyt_spoiler: bool | None = Field(
+        description="Чи розкрито сюжетні повороти. Якщо це неможливо визначити з тексту, null."
+    )
+
+
+SYSTEM = (
+    "Ти аналітик відгуків про фільми. Працюй українською. "
+    "Спирайся тільки на текст відгуку. Якщо значення невідоме й поле "
+    "дозволяє null, поверни null. Дослівно копіюй цитату. "
+    "Жодних пояснень поза полями схеми."
+)
+
+
+def rozbir(client, text, schema, *, temperature=0.0, usage=None):
+    response = client.models.generate_content(
+        model=MODEL,
+        contents=f"Відгук про фільм:\n{text}",
+        config={
+            "system_instruction": SYSTEM,
+            "response_mime_type": "application/json",
+            "response_schema": schema,
+            "temperature": temperature,
+            "max_output_tokens": 2048,
+        },
+    )
+    if usage is not None:
+        usage.append(response.usage_metadata)
+    return response.parsed
+
+
+@st.cache_resource
+def klijent():
+    return genai.Client(api_key=st.secrets["GEMINI_API_KEY"])
+
+
+def analiz_vidhuku(text: str) -> MiyAnaliz | None:
+    try:
+        result = rozbir(klijent(), text, MiyAnaliz)
+    except Exception:
+        return None
+
+    if result and result.pidstava.strip() and result.pidstava in text:
+        return result
+    return None
+
+
+def pokazaty_analiz_vidhuku():
+    with st.form("analiz_vidhuku"):
+        text = st.text_area("Ваш відгук про фільм")
+        nadislano = st.form_submit_button("Розібрати")
+
+    if not nadislano:
+        return
+    if not text.strip():
+        st.info("Введіть текст відгуку.")
+        return
+
+    with st.spinner("Аналізуємо відгук…"):
+        result = analiz_vidhuku(text.strip())
+
+    if result is None:
+        st.warning("Не вдалося отримати підтверджений розбір. Спробуйте ще раз пізніше.")
+        return
+
+    st.metric("Тональність", result.tonalnist.value)
+    st.write("Підстава")
+    st.text(result.pidstava)
+    st.write("Аудиторія —", result.audytoria.value if result.audytoria is not None else "Невідомо")
+    st.write("Теми —", ", ".join(result.temy) if result.temy is not None else "Невідомо")
+    spoiler = {True: "Так", False: "Ні", None: "Невідомо"}
+    st.write("Містить спойлер —", spoiler[result.mistyt_spoiler])
+
 
 DB = Path(__file__).parent / "kino.db"
 
@@ -118,7 +221,7 @@ import plotly.express as px
 
 st.metric("Записів акторського складу", int(df["cast_count"].sum()))
 
-tab_data, tab_charts = st.tabs(["Дані", "Графіки"])
+tab_data, tab_charts, tab_review = st.tabs(["Дані", "Графіки", "Аналіз відгуку"])
 
 with tab_data:
     if df.empty:
@@ -159,3 +262,6 @@ with tab_charts:
                 labels={"year": "Рік випуску", "glyadachiv": "Усього глядачів"},
             )
             st.plotly_chart(fig, width="stretch")
+
+with tab_review:
+    pokazaty_analiz_vidhuku()

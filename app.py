@@ -68,7 +68,10 @@ def rozbir(client, text, schema, *, temperature=0.0, usage=None):
 
 @st.cache_resource
 def klijent():
-    return genai.Client(api_key=st.secrets["GEMINI_API_KEY"])
+        return genai.Client(
+        api_key=st.secrets["GEMINI_API_KEY"].strip(),
+        http_options={"api_version": "v1beta"},
+    )
 
 
 def analiz_vidhuku(text: str) -> MiyAnaliz | None:
